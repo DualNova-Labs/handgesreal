@@ -1,0 +1,140 @@
+# Gesture Talk Database Migrations
+
+This directory contains database migration scripts managed by Alembic.
+
+## Overview
+
+Alembic is used to manage database schema migrations for the Gesture Talk backend.
+It supports both SQLite (development) and PostgreSQL (production) databases.
+
+## Directory Structure
+
+```
+alembic/
+├── env.py              # Environment configuration for migrations
+├── README              # This file
+├── script.py.mako      # Template for new migration scripts
+└── versions/           # Migration scripts directory
+```
+
+## Common Commands
+
+### Create a new migration
+
+Auto-generate a migration based on model changes:
+```bash
+alembic revision --autogenerate -m "Description of changes"
+```
+
+Create an empty migration:
+```bash
+alembic revision -m "Description of changes"
+```
+
+### Apply migrations
+
+Upgrade to the latest version:
+```bash
+alembic upgrade head
+```
+
+Upgrade by one revision:
+```bash
+alembic upgrade +1
+```
+
+Upgrade to a specific revision:
+```bash
+alembic upgrade <revision_id>
+```
+
+### Rollback migrations
+
+Downgrade by one revision:
+```bash
+alembic downgrade -1
+```
+
+Downgrade to a specific revision:
+```bash
+alembic downgrade <revision_id>
+```
+
+Downgrade to the beginning (remove all migrations):
+```bash
+alembic downgrade base
+```
+
+### View migration history
+
+Show current revision:
+```bash
+alembic current
+```
+
+Show migration history:
+```bash
+alembic history
+```
+
+Show migration history with verbose output:
+```bash
+alembic history --verbose
+```
+
+## Initial Setup
+
+1. Ensure your database connection is configured in `.env` or `app/core/config.py`
+
+2. Create the initial migration:
+   ```bash
+   alembic revision --autogenerate -m "Initial migration"
+   ```
+
+3. Apply the migration:
+   ```bash
+   alembic upgrade head
+   ```
+
+## Best Practices
+
+1. **Always review auto-generated migrations** before applying them
+2. **Test migrations** on a development database before production
+3. **Use descriptive messages** for migration revisions
+4. **Never edit migrations** that have been applied to production
+5. **Back up your database** before applying migrations to production
+
+## Troubleshooting
+
+### "Target database is not up to date"
+Run `alembic upgrade head` to apply pending migrations.
+
+### "Can't locate revision"
+Ensure all migration files are present in the `versions/` directory.
+
+### Multiple heads
+Merge multiple heads:
+```bash
+alembic merge heads -m "Merge migrations"
+```
+
+## Environment Variables
+
+The following environment variables affect migrations:
+
+- `DATABASE_URL`: Database connection string
+- `DEBUG`: Enable/disable SQL echo logging
+
+## Production Deployment
+
+For production deployments, migrations should be run as part of the deployment process:
+
+```bash
+# In your deployment script or entrypoint
+alembic upgrade head
+```
+
+Or in Docker:
+```dockerfile
+CMD ["sh", "-c", "alembic upgrade head && uvicorn main:app --host 0.0.0.0 --port 8000"]
+```
