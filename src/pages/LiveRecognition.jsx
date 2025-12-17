@@ -1,494 +1,614 @@
-import React, { useState, useRef, useEffect, useCallback } from "react";
-import { motion, AnimatePresence } from "framer-motion";
+import React, { useState, useRef, useEffect } from "react";
+import { motion } from "framer-motion";
 import {
   Camera,
   CameraOff,
-  Mic,
-  MicOff,
   Play,
-  Pause,
   Square,
-  Settings,
   Volume2,
   Download,
-  RefreshCw,
-  Wifi,
-  WifiOff,
+  Trash2,
 } from "lucide-react";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
-import api from "@/services/api";
+import { Hands, HAND_CONNECTIONS } from "@mediapipe/hands";
+import { Camera as MPCamera } from "@mediapipe/camera_utils";
+import { drawConnectors, drawLandmarks } from "@mediapipe/drawing_utils";
 
 /**
- * Live Recognition page component
- * Provides real-time gesture recognition interface with camera feed
- * Connected to the Gesture Talk backend API
+ * ASL Alphabet finger configurations
+ * Each letter is defined by which fingers are extended
+ * [thumb, index, middle, ring, pinky]
  */
+const ASL_LETTERS = {
+  A: { fingers: [false, false, false, false, false], thumb: "across" },
+  B: { fingers: [false, true, true, true, true], thumb: "across" },
+  C: { fingers: [false, false, false, false, false], shape: "curve" },
+  D: { fingers: [false, true, false, false, false], thumb: "touch-middle" },
+  E: { fingers: [false, false, false, false, false], thumb: "across-fingers" },
+  F: { fingers: [false, false, true, true, true], thumb: "touch-index" },
+  G: { fingers: [true, true, false, false, false], horizontal: true },
+  H: { fingers: [false, true, true, false, false], horizontal: true },
+  I: { fingers: [false, false, false, false, true], thumb: "across" },
+  J: { fingers: [false, false, false, false, true], motion: "j-curve" },
+  K: { fingers: [true, true, true, false, false], thumb: "between" },
+  L: { fingers: [true, true, false, false, false], shape: "L" },
+  M: { fingers: [false, false, false, false, false], thumb: "under-three" },
+  N: { fingers: [false, false, false, false, false], thumb: "under-two" },
+  O: { fingers: [false, false, false, false, false], shape: "O" },
+  P: { fingers: [true, true, true, false, false], pointing: "down" },
+  Q: { fingers: [true, true, false, false, false], pointing: "down" },
+  R: { fingers: [false, true, true, false, false], crossed: true },
+  S: { fingers: [false, false, false, false, false], thumb: "over-fist" },
+  T: { fingers: [false, false, false, false, false], thumb: "between-index" },
+  U: { fingers: [false, true, true, false, false], together: true },
+  V: { fingers: [false, true, true, false, false], spread: true },
+  W: { fingers: [false, true, true, true, false], spread: true },
+  X: { fingers: [false, true, false, false, false], bent: true },
+  Y: { fingers: [true, false, false, false, true], spread: true },
+  Z: { fingers: [false, true, false, false, false], motion: "z-shape" },
+};
+
 const LiveRecognition = () => {
-  // Component state
-  const [isRecording, setIsRecording] = useState(false);
   const [cameraActive, setCameraActive] = useState(false);
-  const [micActive, setMicActive] = useState(true);
-  const [currentGesture, setCurrentGesture] = useState("");
-  const [translatedText, setTranslatedText] = useState("");
+  const [isRecognizing, setIsRecognizing] = useState(false);
+  const [currentLetter, setCurrentLetter] = useState("");
   const [confidence, setConfidence] = useState(0);
-  const [sessionTime, setSessionTime] = useState(0);
-  const [sessionId, setSessionId] = useState(null);
-  const [isConnected, setIsConnected] = useState(false);
+  const [translatedText, setTranslatedText] = useState("");
   const [error, setError] = useState(null);
-
-  // Recognition history
+  const [handDetected, setHandDetected] = useState(false);
   const [gestureHistory, setGestureHistory] = useState([]);
+  const [lastAddedLetter, setLastAddedLetter] = useState("");
+  const [letterHoldCount, setLetterHoldCount] = useState(0);
 
-  // Refs
   const videoRef = useRef(null);
   const canvasRef = useRef(null);
-  const streamRef = useRef(null);
-  const wsRef = useRef(null);
-  const recognitionIntervalRef = useRef(null);
+  const handsRef = useRef(null);
+  const cameraRef = useRef(null);
+  const lastLetterRef = useRef("");
+  const holdCountRef = useRef(0);
 
   /**
-   * Start the camera stream
+   * Initialize MediaPipe Hands
+   */
+  const initializeHands = () => {
+    const hands = new Hands({
+      locateFile: (file) => {
+        return `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`;
+      },
+    });
+
+    hands.setOptions({
+      maxNumHands: 1,
+      modelComplexity: 1,
+      minDetectionConfidence: 0.7,
+      minTrackingConfidence: 0.5,
+    });
+
+    hands.onResults(onHandResults);
+    handsRef.current = hands;
+  };
+
+  /**
+   * Process hand detection results
+   */
+  const onHandResults = (results) => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+
+    const ctx = canvas.getContext("2d");
+    ctx.save();
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+    // Draw camera feed (mirrored)
+    ctx.scale(-1, 1);
+    ctx.drawImage(results.image, -canvas.width, 0, canvas.width, canvas.height);
+    ctx.scale(-1, 1);
+
+    if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+      setHandDetected(true);
+      const landmarks = results.multiHandLandmarks[0];
+
+      // Draw hand landmarks
+      drawConnectors(ctx, landmarks, HAND_CONNECTIONS, {
+        color: "#00FF00",
+        lineWidth: 3,
+      });
+      drawLandmarks(ctx, landmarks, {
+        color: "#FF0000",
+        lineWidth: 2,
+        radius: 4,
+      });
+
+      // Recognize the letter
+      if (isRecognizing) {
+        const recognized = recognizeLetter(landmarks);
+        if (recognized) {
+          setCurrentLetter(recognized.letter);
+          setConfidence(recognized.confidence);
+
+          // Add letter to text if held for enough frames
+          if (recognized.letter === lastLetterRef.current) {
+            holdCountRef.current += 1;
+            setLetterHoldCount(holdCountRef.current);
+
+            // Add letter after holding for ~1 second (30 frames)
+            if (
+              holdCountRef.current === 30 &&
+              recognized.letter !== lastAddedLetter
+            ) {
+              setTranslatedText((prev) => prev + recognized.letter);
+              setLastAddedLetter(recognized.letter);
+
+              // Add to history
+              const newEntry = {
+                id: Date.now(),
+                gesture: recognized.letter,
+                confidence: Math.round(recognized.confidence),
+                timestamp: new Date().toLocaleTimeString(),
+              };
+              setGestureHistory((prev) => [newEntry, ...prev.slice(0, 19)]);
+            }
+          } else {
+            lastLetterRef.current = recognized.letter;
+            holdCountRef.current = 0;
+            setLetterHoldCount(0);
+          }
+        }
+      }
+    } else {
+      setHandDetected(false);
+      setCurrentLetter("");
+      setConfidence(0);
+      holdCountRef.current = 0;
+      setLetterHoldCount(0);
+      lastLetterRef.current = "";
+    }
+
+    ctx.restore();
+  };
+
+  /**
+   * Recognize ASL letter from hand landmarks
+   */
+  const recognizeLetter = (landmarks) => {
+    // Get finger states
+    const fingerStates = getFingerStates(landmarks);
+    const { extended, positions } = fingerStates;
+
+    // Count extended fingers
+    const extendedCount = extended.filter(Boolean).length;
+
+    // Letter recognition based on finger configurations
+    let letter = "";
+    let conf = 0;
+
+    // A - Fist with thumb beside
+    if (extendedCount === 0 && positions.thumbSide) {
+      letter = "A";
+      conf = 85;
+    }
+    // B - All fingers up, thumb across
+    else if (
+      extended[1] &&
+      extended[2] &&
+      extended[3] &&
+      extended[4] &&
+      !extended[0]
+    ) {
+      letter = "B";
+      conf = 90;
+    }
+    // C - Curved hand (all fingers partially bent in curve)
+    else if (extendedCount === 0 && positions.curved) {
+      letter = "C";
+      conf = 75;
+    }
+    // D - Index up, others closed, thumb touches middle
+    else if (extended[1] && !extended[2] && !extended[3] && !extended[4]) {
+      letter = "D";
+      conf = 85;
+    }
+    // E - All fingers bent down
+    else if (extendedCount === 0 && positions.fingersDown) {
+      letter = "E";
+      conf = 75;
+    }
+    // F - Index and thumb touch, other fingers up
+    else if (
+      !extended[1] &&
+      extended[2] &&
+      extended[3] &&
+      extended[4] &&
+      positions.thumbIndexTouch
+    ) {
+      letter = "F";
+      conf = 80;
+    }
+    // G - Index pointing sideways, thumb out
+    else if (
+      extended[0] &&
+      extended[1] &&
+      !extended[2] &&
+      !extended[3] &&
+      !extended[4] &&
+      positions.horizontal
+    ) {
+      letter = "G";
+      conf = 75;
+    }
+    // H - Index and middle pointing sideways
+    else if (
+      extended[1] &&
+      extended[2] &&
+      !extended[3] &&
+      !extended[4] &&
+      positions.horizontal
+    ) {
+      letter = "H";
+      conf = 75;
+    }
+    // I - Pinky up only
+    else if (
+      !extended[0] &&
+      !extended[1] &&
+      !extended[2] &&
+      !extended[3] &&
+      extended[4]
+    ) {
+      letter = "I";
+      conf = 90;
+    }
+    // K - Index and middle up, spread, thumb between
+    else if (
+      extended[1] &&
+      extended[2] &&
+      !extended[3] &&
+      !extended[4] &&
+      positions.spread
+    ) {
+      letter = "K";
+      conf = 80;
+    }
+    // L - L shape (thumb and index extended at 90 degrees)
+    else if (
+      extended[0] &&
+      extended[1] &&
+      !extended[2] &&
+      !extended[3] &&
+      !extended[4] &&
+      positions.lShape
+    ) {
+      letter = "L";
+      conf = 90;
+    }
+    // O - All fingers touch thumb in circle
+    else if (extendedCount === 0 && positions.oShape) {
+      letter = "O";
+      conf = 80;
+    }
+    // R - Index and middle crossed
+    else if (
+      extended[1] &&
+      extended[2] &&
+      !extended[3] &&
+      !extended[4] &&
+      positions.crossed
+    ) {
+      letter = "R";
+      conf = 75;
+    }
+    // S - Fist with thumb over fingers
+    else if (extendedCount === 0 && positions.thumbOver) {
+      letter = "S";
+      conf = 80;
+    }
+    // U - Index and middle up together
+    else if (
+      extended[1] &&
+      extended[2] &&
+      !extended[3] &&
+      !extended[4] &&
+      positions.together
+    ) {
+      letter = "U";
+      conf = 85;
+    }
+    // V - Index and middle up, spread (peace sign)
+    else if (
+      extended[1] &&
+      extended[2] &&
+      !extended[3] &&
+      !extended[4] &&
+      positions.spread
+    ) {
+      letter = "V";
+      conf = 90;
+    }
+    // W - Index, middle, ring up and spread
+    else if (extended[1] && extended[2] && extended[3] && !extended[4]) {
+      letter = "W";
+      conf = 85;
+    }
+    // Y - Thumb and pinky out
+    else if (
+      extended[0] &&
+      !extended[1] &&
+      !extended[2] &&
+      !extended[3] &&
+      extended[4]
+    ) {
+      letter = "Y";
+      conf = 90;
+    }
+    // 5/Open hand - All fingers spread
+    else if (extendedCount === 5) {
+      letter = "5";
+      conf = 85;
+    }
+
+    if (letter) {
+      return { letter, confidence: conf };
+    }
+
+    return null;
+  };
+
+  /**
+   * Analyze finger states from landmarks
+   */
+  const getFingerStates = (landmarks) => {
+    // Landmark indices
+    // Thumb: 1-4, Index: 5-8, Middle: 9-12, Ring: 13-16, Pinky: 17-20
+    // Tips: 4, 8, 12, 16, 20
+    // PIPs (middle joints): 3, 6, 10, 14, 18
+
+    const tips = [4, 8, 12, 16, 20];
+    const pips = [3, 6, 10, 14, 18];
+    const mcps = [2, 5, 9, 13, 17];
+
+    const extended = [];
+
+    // Check thumb (compare x position since thumb moves horizontally)
+    const thumbExtended = landmarks[4].x < landmarks[3].x;
+    extended.push(thumbExtended);
+
+    // Check other fingers (compare y position - lower y means higher on screen)
+    for (let i = 1; i < 5; i++) {
+      const tipY = landmarks[tips[i]].y;
+      const pipY = landmarks[pips[i]].y;
+      extended.push(tipY < pipY);
+    }
+
+    // Calculate additional positions
+    const positions = {
+      // Thumb position checks
+      thumbSide: landmarks[4].x < landmarks[5].x,
+      thumbOver: landmarks[4].y < landmarks[5].y && !extended[0],
+      thumbIndexTouch: distance(landmarks[4], landmarks[8]) < 0.05,
+
+      // Finger arrangement checks
+      spread: distance(landmarks[8], landmarks[12]) > 0.06,
+      together: distance(landmarks[8], landmarks[12]) < 0.04,
+      crossed: landmarks[8].x > landmarks[12].x,
+      horizontal: Math.abs(landmarks[8].y - landmarks[5].y) < 0.1,
+
+      // Hand shape checks
+      lShape:
+        Math.abs(landmarks[4].y - landmarks[8].y) > 0.1 &&
+        extended[0] &&
+        extended[1],
+      curved: !extended[1] && landmarks[8].y > landmarks[6].y,
+      oShape: distance(landmarks[4], landmarks[8]) < 0.06 && !extended[1],
+      fingersDown: landmarks[8].y > landmarks[6].y,
+    };
+
+    return { extended, positions };
+  };
+
+  /**
+   * Calculate distance between two landmarks
+   */
+  const distance = (a, b) => {
+    return Math.sqrt(Math.pow(a.x - b.x, 2) + Math.pow(a.y - b.y, 2));
+  };
+
+  /**
+   * Start camera
    */
   const startCamera = async () => {
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: {
-          width: { ideal: 640 },
-          height: { ideal: 480 },
-          facingMode: "user",
-        },
-      });
-
-      if (videoRef.current) {
-        videoRef.current.srcObject = stream;
-        streamRef.current = stream;
+      if (!handsRef.current) {
+        initializeHands();
       }
 
+      const video = videoRef.current;
+      const canvas = canvasRef.current;
+
+      canvas.width = 640;
+      canvas.height = 480;
+
+      const camera = new MPCamera(video, {
+        onFrame: async () => {
+          if (handsRef.current) {
+            await handsRef.current.send({ image: video });
+          }
+        },
+        width: 640,
+        height: 480,
+      });
+
+      await camera.start();
+      cameraRef.current = camera;
       setCameraActive(true);
       setError(null);
     } catch (err) {
-      console.error("Error accessing camera:", err);
-      setError(
-        "Failed to access camera. Please ensure camera permissions are granted.",
-      );
+      console.error("Camera error:", err);
+      setError("Failed to access camera. Please allow camera permissions.");
     }
   };
 
   /**
-   * Stop the camera stream
+   * Stop camera
    */
   const stopCamera = () => {
-    if (streamRef.current) {
-      streamRef.current.getTracks().forEach((track) => track.stop());
-      streamRef.current = null;
+    if (cameraRef.current) {
+      cameraRef.current.stop();
+      cameraRef.current = null;
     }
-
-    if (videoRef.current) {
-      videoRef.current.srcObject = null;
-    }
-
     setCameraActive(false);
-    setIsRecording(false);
+    setIsRecognizing(false);
+    setHandDetected(false);
+    setCurrentLetter("");
+    setConfidence(0);
   };
 
   /**
-   * Toggle camera on/off
+   * Toggle recognition
    */
-  const toggleCamera = async () => {
-    if (cameraActive) {
-      stopCamera();
-    } else {
-      await startCamera();
+  const toggleRecognition = () => {
+    setIsRecognizing(!isRecognizing);
+    if (isRecognizing) {
+      holdCountRef.current = 0;
+      lastLetterRef.current = "";
+      setLetterHoldCount(0);
     }
   };
 
   /**
-   * Start a recognition session
+   * Add space
    */
-  const startSession = async () => {
-    try {
-      const result = await api.recognition.startSession();
-      setSessionId(result.db_session_id);
-      setError(null);
-      return result.db_session_id;
-    } catch (err) {
-      console.error("Failed to start session:", err);
-      setError("Failed to start recognition session");
-      return null;
-    }
+  const addSpace = () => {
+    setTranslatedText((prev) => prev + " ");
+    setLastAddedLetter(" ");
   };
 
   /**
-   * End the current recognition session
+   * Backspace
    */
-  const endSession = async () => {
-    if (sessionId) {
-      try {
-        await api.recognition.endSession(sessionId);
-        setSessionId(null);
-      } catch (err) {
-        console.error("Failed to end session:", err);
-      }
-    }
+  const backspace = () => {
+    setTranslatedText((prev) => prev.slice(0, -1));
   };
 
   /**
-   * Connect to WebSocket for real-time recognition
+   * Clear text
    */
-  const connectWebSocket = (sid) => {
-    const wsUrl = `${api.wsUrl}/recognition/ws/session_${sid}`;
-
-    try {
-      wsRef.current = new WebSocket(wsUrl);
-
-      wsRef.current.onopen = () => {
-        console.log("WebSocket connected");
-        setIsConnected(true);
-        setError(null);
-      };
-
-      wsRef.current.onmessage = (event) => {
-        try {
-          const data = JSON.parse(event.data);
-          handleWebSocketMessage(data);
-        } catch (err) {
-          console.error("Failed to parse WebSocket message:", err);
-        }
-      };
-
-      wsRef.current.onerror = (event) => {
-        console.error("WebSocket error:", event);
-        setError("Connection error. Falling back to REST API.");
-        setIsConnected(false);
-      };
-
-      wsRef.current.onclose = () => {
-        console.log("WebSocket disconnected");
-        setIsConnected(false);
-      };
-    } catch (err) {
-      console.error("Failed to connect WebSocket:", err);
-      setIsConnected(false);
-    }
+  const clearText = () => {
+    setTranslatedText("");
+    setGestureHistory([]);
+    setLastAddedLetter("");
   };
 
   /**
-   * Handle incoming WebSocket messages
-   */
-  const handleWebSocketMessage = (data) => {
-    if (data.type === "recognition" && data.payload) {
-      const { gesture, confidence: conf, translated_text } = data.payload;
-
-      if (data.payload.success) {
-        setCurrentGesture(gesture);
-        setConfidence(conf);
-        setTranslatedText((prev) => prev + " " + (translated_text || gesture));
-
-        // Add to history
-        const newEntry = {
-          id: Date.now(),
-          gesture: gesture,
-          confidence: Math.round(conf),
-          timestamp: new Date().toLocaleTimeString(),
-        };
-        setGestureHistory((prev) => [newEntry, ...prev.slice(0, 9)]);
-      }
-    } else if (data.type === "error") {
-      console.error("Recognition error:", data.payload?.error);
-    }
-  };
-
-  /**
-   * Disconnect WebSocket
-   */
-  const disconnectWebSocket = () => {
-    if (wsRef.current) {
-      wsRef.current.close();
-      wsRef.current = null;
-    }
-    setIsConnected(false);
-  };
-
-  /**
-   * Capture current video frame as base64
-   */
-  const captureFrame = () => {
-    if (!videoRef.current || !canvasRef.current) return null;
-
-    const video = videoRef.current;
-    const canvas = canvasRef.current;
-    const ctx = canvas.getContext("2d");
-
-    canvas.width = video.videoWidth || 640;
-    canvas.height = video.videoHeight || 480;
-
-    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-
-    return canvas.toDataURL("image/jpeg", 0.8);
-  };
-
-  /**
-   * Send frame via WebSocket
-   */
-  const sendFrameViaWebSocket = () => {
-    if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) return;
-
-    const imageData = captureFrame();
-    if (imageData) {
-      wsRef.current.send(
-        JSON.stringify({
-          type: "frame",
-          payload: { image_data: imageData },
-        }),
-      );
-    }
-  };
-
-  /**
-   * Send frame via REST API (fallback)
-   */
-  const sendFrameViaRest = async () => {
-    const imageData = captureFrame();
-    if (!imageData) return;
-
-    try {
-      const result = await api.recognition.recognize({
-        frame: { image_data: imageData },
-        session_id: sessionId ? `session_${sessionId}` : null,
-        include_landmarks: false,
-        include_audio: false,
-      });
-
-      if (result.success && result.result) {
-        setCurrentGesture(result.result.gesture);
-        setConfidence(result.result.confidence);
-        setTranslatedText((prev) => prev + " " + result.result.translated_text);
-
-        const newEntry = {
-          id: Date.now(),
-          gesture: result.result.gesture,
-          confidence: Math.round(result.result.confidence),
-          timestamp: new Date().toLocaleTimeString(),
-        };
-        setGestureHistory((prev) => [newEntry, ...prev.slice(0, 9)]);
-      }
-    } catch (err) {
-      console.error("Recognition error:", err);
-    }
-  };
-
-  /**
-   * Start continuous recognition
-   */
-  const startRecognition = async () => {
-    if (!cameraActive) return;
-
-    // Start session
-    const sid = await startSession();
-    if (!sid) return;
-
-    setIsRecording(true);
-
-    // Try WebSocket connection
-    connectWebSocket(sid);
-
-    // Start sending frames
-    recognitionIntervalRef.current = setInterval(() => {
-      if (isConnected && wsRef.current?.readyState === WebSocket.OPEN) {
-        sendFrameViaWebSocket();
-      } else {
-        sendFrameViaRest();
-      }
-    }, 500); // Send frame every 500ms
-  };
-
-  /**
-   * Stop continuous recognition
-   */
-  const stopRecognition = async () => {
-    if (recognitionIntervalRef.current) {
-      clearInterval(recognitionIntervalRef.current);
-      recognitionIntervalRef.current = null;
-    }
-
-    disconnectWebSocket();
-    await endSession();
-    setIsRecording(false);
-  };
-
-  /**
-   * Toggle recording session
-   */
-  const toggleRecording = () => {
-    if (isRecording) {
-      stopRecognition();
-    } else {
-      if (cameraActive) {
-        startRecognition();
-      }
-    }
-  };
-
-  // Session timer effect
-  useEffect(() => {
-    let interval;
-    if (isRecording) {
-      interval = setInterval(() => {
-        setSessionTime((prev) => prev + 1);
-      }, 1000);
-    }
-    return () => clearInterval(interval);
-  }, [isRecording]);
-
-  // Cleanup on unmount
-  useEffect(() => {
-    return () => {
-      stopCamera();
-      stopRecognition();
-    };
-  }, []);
-
-  /**
-   * Format session time display
-   */
-  const formatTime = (seconds) => {
-    const mins = Math.floor(seconds / 60);
-    const secs = seconds % 60;
-    return `${mins.toString().padStart(2, "0")}:${secs.toString().padStart(2, "0")}`;
-  };
-
-  /**
-   * Speak translated text using Web Speech API
+   * Speak text
    */
   const speakText = () => {
     if (translatedText && "speechSynthesis" in window) {
-      const utterance = new SpeechSynthesisUtterance(translatedText.trim());
-      speechSynthesis.speak(utterance);
+      const utterance = new SpeechSynthesisUtterance(translatedText);
+      window.speechSynthesis.speak(utterance);
     }
   };
 
   /**
-   * Save translated text to file
+   * Save text
    */
-  const saveTranslation = () => {
-    if (!translatedText.trim()) return;
-
-    const blob = new Blob([translatedText.trim()], { type: "text/plain" });
+  const saveText = () => {
+    if (!translatedText) return;
+    const blob = new Blob([translatedText], { type: "text/plain" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `translation_${new Date().toISOString()}.txt`;
+    a.download = `sign-language-${Date.now()}.txt`;
     a.click();
     URL.revokeObjectURL(url);
   };
 
-  return (
-    <div className="space-y-6">
-      {/* Hidden canvas for frame capture */}
-      <canvas ref={canvasRef} style={{ display: "none" }} />
+  // Cleanup
+  useEffect(() => {
+    return () => {
+      stopCamera();
+    };
+  }, []);
 
-      {/* Page Header */}
+  return (
+    <div className="p-6 space-y-6">
+      {/* Header */}
       <motion.div
         initial={{ opacity: 0, y: -20 }}
         animate={{ opacity: 1, y: 0 }}
-        className="flex flex-col space-y-2 md:flex-row md:items-center md:justify-between md:space-y-0"
+        className="flex items-center justify-between"
       >
         <div>
-          <h1 className="text-3xl font-bold text-gray-900">Live Recognition</h1>
-          <p className="text-gray-600">
-            Real-time sign language gesture detection and translation
+          <h1 className="text-3xl font-bold text-gray-900">
+            ASL Letter Recognition
+          </h1>
+          <p className="text-gray-600 mt-1">
+            Show ASL hand signs to recognize letters
           </p>
         </div>
-        <div className="flex items-center space-x-2">
-          <Badge
-            variant={isConnected ? "success" : "secondary"}
-            className="flex items-center space-x-1"
-          >
-            {isConnected ? (
-              <Wifi className="w-3 h-3" />
-            ) : (
-              <WifiOff className="w-3 h-3" />
-            )}
-            <span>{isConnected ? "Live" : "REST"}</span>
+        <div className="flex items-center space-x-3">
+          <Badge variant={handDetected ? "success" : "secondary"}>
+            {handDetected ? "✋ Hand Detected" : "No Hand"}
           </Badge>
-          <Badge
-            variant={isRecording ? "destructive" : "secondary"}
-            className="flex items-center space-x-1"
-          >
-            <div
-              className={`w-2 h-2 rounded-full ${isRecording ? "bg-red-500 animate-pulse" : "bg-gray-400"}`}
-            />
-            <span>{isRecording ? "Recording" : "Standby"}</span>
+          <Badge variant={isRecognizing ? "success" : "secondary"}>
+            {isRecognizing ? "● Recognizing" : "○ Standby"}
           </Badge>
-          {isRecording && (
-            <Badge variant="outline">{formatTime(sessionTime)}</Badge>
-          )}
         </div>
       </motion.div>
 
-      {/* Error Alert */}
+      {/* Error */}
       {error && (
-        <motion.div
-          initial={{ opacity: 0, y: -10 }}
-          animate={{ opacity: 1, y: 0 }}
-          className="bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded-lg"
-        >
+        <div className="bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded-lg">
           {error}
-        </motion.div>
+        </div>
       )}
 
+      {/* Main Content */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {/* Camera Feed - Main area */}
+        {/* Camera Feed */}
         <div className="lg:col-span-2 space-y-4">
-          {/* Camera Feed Card */}
           <Card>
-            <CardHeader className="pb-4">
+            <CardHeader className="pb-3">
               <div className="flex items-center justify-between">
-                <CardTitle>Camera Feed</CardTitle>
-                <div className="flex items-center space-x-2">
-                  <Button
-                    variant={cameraActive ? "destructive" : "default"}
-                    size="sm"
-                    onClick={toggleCamera}
-                  >
-                    {cameraActive ? (
+                <CardTitle className="text-lg">Camera Feed</CardTitle>
+                <Button
+                  variant={cameraActive ? "destructive" : "default"}
+                  size="sm"
+                  onClick={cameraActive ? stopCamera : startCamera}
+                >
+                  {cameraActive ? (
+                    <>
                       <CameraOff className="w-4 h-4 mr-2" />
-                    ) : (
+                      Stop Camera
+                    </>
+                  ) : (
+                    <>
                       <Camera className="w-4 h-4 mr-2" />
-                    )}
-                    {cameraActive ? "Stop Camera" : "Start Camera"}
-                  </Button>
-                </div>
+                      Start Camera
+                    </>
+                  )}
+                </Button>
               </div>
             </CardHeader>
             <CardContent>
               <div
                 className="relative bg-gray-900 rounded-lg overflow-hidden"
-                style={{ aspectRatio: "16/9" }}
+                style={{ aspectRatio: "4/3" }}
               >
-                {cameraActive ? (
-                  <>
-                    <video
-                      ref={videoRef}
-                      autoPlay
-                      playsInline
-                      muted
-                      className="w-full h-full object-cover"
-                    />
-                    {isRecording && (
-                      <motion.div
-                        animate={{ scale: [1, 1.1, 1] }}
-                        transition={{ repeat: Infinity, duration: 1 }}
-                        className="absolute top-4 right-4"
-                      >
-                        <div className="w-4 h-4 bg-red-500 rounded-full" />
-                      </motion.div>
-                    )}
-                  </>
-                ) : (
-                  <div className="w-full h-full flex items-center justify-center">
+                {/* Hidden video element */}
+                <video ref={videoRef} className="hidden" playsInline />
+
+                {/* Canvas for display */}
+                <canvas
+                  ref={canvasRef}
+                  className="w-full h-full object-cover"
+                  width={640}
+                  height={480}
+                />
+
+                {!cameraActive && (
+                  <div className="absolute inset-0 flex items-center justify-center">
                     <div className="text-gray-400 text-center">
                       <CameraOff className="w-16 h-16 mx-auto mb-4" />
                       <p className="text-lg">Camera Disabled</p>
@@ -497,22 +617,26 @@ const LiveRecognition = () => {
                   </div>
                 )}
 
-                {/* Current Gesture Overlay */}
-                <AnimatePresence>
-                  {currentGesture && isRecording && (
-                    <motion.div
-                      initial={{ opacity: 0, y: 20 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      exit={{ opacity: 0, y: -20 }}
-                      className="absolute bottom-4 left-4 bg-black bg-opacity-75 text-white px-4 py-2 rounded-lg"
-                    >
-                      <p className="font-semibold">{currentGesture}</p>
-                      <p className="text-sm opacity-75">
-                        Confidence: {Math.round(confidence)}%
-                      </p>
-                    </motion.div>
-                  )}
-                </AnimatePresence>
+                {/* Hold progress indicator */}
+                {isRecognizing && currentLetter && (
+                  <div className="absolute bottom-4 left-4 bg-black/70 text-white px-4 py-2 rounded-lg">
+                    <p className="text-3xl font-bold">{currentLetter}</p>
+                    <p className="text-sm opacity-75">
+                      {Math.round(confidence)}% confidence
+                    </p>
+                    <div className="mt-2 w-full bg-gray-700 rounded-full h-2">
+                      <div
+                        className="bg-green-500 h-2 rounded-full transition-all"
+                        style={{
+                          width: `${Math.min((letterHoldCount / 30) * 100, 100)}%`,
+                        }}
+                      />
+                    </div>
+                    <p className="text-xs mt-1 opacity-60">
+                      Hold to add letter
+                    </p>
+                  </div>
+                )}
               </div>
             </CardContent>
           </Card>
@@ -522,63 +646,114 @@ const LiveRecognition = () => {
             <CardContent className="pt-6">
               <div className="flex items-center justify-center space-x-4">
                 <Button
-                  variant={isRecording ? "destructive" : "default"}
+                  variant={isRecognizing ? "destructive" : "default"}
                   size="lg"
-                  onClick={toggleRecording}
+                  onClick={toggleRecognition}
                   disabled={!cameraActive}
-                  className="flex items-center space-x-2"
                 >
-                  {isRecording ? (
-                    <Square className="w-5 h-5" />
+                  {isRecognizing ? (
+                    <>
+                      <Square className="w-5 h-5 mr-2" />
+                      Stop Recognition
+                    </>
                   ) : (
-                    <Play className="w-5 h-5" />
+                    <>
+                      <Play className="w-5 h-5 mr-2" />
+                      Start Recognition
+                    </>
                   )}
-                  <span>
-                    {isRecording ? "Stop Recognition" : "Start Recognition"}
-                  </span>
-                </Button>
-
-                <Button
-                  variant="outline"
-                  size="lg"
-                  onClick={() => setMicActive(!micActive)}
-                >
-                  {micActive ? (
-                    <Mic className="w-5 h-5" />
-                  ) : (
-                    <MicOff className="w-5 h-5" />
-                  )}
-                </Button>
-
-                <Button variant="outline" size="lg">
-                  <Settings className="w-5 h-5" />
                 </Button>
               </div>
+              <p className="text-center text-sm text-gray-500 mt-4">
+                Hold a hand sign steady for ~1 second to add the letter
+              </p>
             </CardContent>
           </Card>
         </div>
 
-        {/* Sidebar - Recognition Results */}
+        {/* Sidebar */}
         <div className="space-y-4">
-          {/* Translated Text */}
+          {/* Current Letter */}
           <Card>
-            <CardHeader>
-              <CardTitle className="text-lg">Translation Output</CardTitle>
+            <CardHeader className="pb-2">
+              <CardTitle className="text-lg">Detected Letter</CardTitle>
+            </CardHeader>
+            <CardContent>
+              <div className="flex items-center justify-center">
+                <div className="w-28 h-28 bg-gradient-to-br from-blue-500 to-purple-600 rounded-xl flex items-center justify-center">
+                  <span className="text-6xl font-bold text-white">
+                    {currentLetter || "?"}
+                  </span>
+                </div>
+              </div>
+              {confidence > 0 && (
+                <div className="mt-3 text-center">
+                  <span className="text-sm text-gray-500">Confidence: </span>
+                  <span
+                    className={`text-sm font-semibold ${
+                      confidence > 80
+                        ? "text-green-600"
+                        : confidence > 60
+                          ? "text-yellow-600"
+                          : "text-red-600"
+                    }`}
+                  >
+                    {Math.round(confidence)}%
+                  </span>
+                </div>
+              )}
+            </CardContent>
+          </Card>
+
+          {/* Text Output */}
+          <Card>
+            <CardHeader className="pb-2">
+              <CardTitle className="text-lg">Text Output</CardTitle>
             </CardHeader>
             <CardContent>
               <div className="space-y-4">
-                <div className="min-h-[100px] p-4 bg-gray-50 rounded-lg border-2 border-dashed border-gray-200">
-                  <p className="text-gray-800">
-                    {translatedText.trim() ||
-                      "Translated text will appear here..."}
+                <div className="min-h-[100px] p-4 bg-gray-900 rounded-lg border-2 border-gray-700 font-mono">
+                  <p className="text-green-400 text-lg tracking-wider break-all">
+                    {translatedText || (
+                      <span className="text-gray-500 italic">
+                        Sign letters to write...
+                      </span>
+                    )}
+                    <span className="animate-pulse">|</span>
                   </p>
                 </div>
-                <div className="flex space-x-2">
+
+                {/* Controls */}
+                <div className="grid grid-cols-3 gap-2">
+                  <Button variant="outline" size="sm" onClick={addSpace}>
+                    Space
+                  </Button>
                   <Button
                     variant="outline"
                     size="sm"
+                    onClick={backspace}
+                    disabled={!translatedText}
+                  >
+                    ← Delete
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={clearText}
+                    disabled={!translatedText}
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </Button>
+                </div>
+
+                {/* Actions */}
+                <div className="flex space-x-2">
+                  <Button
+                    variant="default"
+                    size="sm"
                     onClick={speakText}
-                    disabled={!translatedText.trim()}
+                    disabled={!translatedText}
+                    className="flex-1"
                   >
                     <Volume2 className="w-4 h-4 mr-2" />
                     Speak
@@ -586,53 +761,45 @@ const LiveRecognition = () => {
                   <Button
                     variant="outline"
                     size="sm"
-                    onClick={saveTranslation}
-                    disabled={!translatedText.trim()}
+                    onClick={saveText}
+                    disabled={!translatedText}
+                    className="flex-1"
                   >
                     <Download className="w-4 h-4 mr-2" />
                     Save
-                  </Button>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => {
-                      setTranslatedText("");
-                      setCurrentGesture("");
-                      setConfidence(0);
-                    }}
-                  >
-                    <RefreshCw className="w-4 h-4 mr-2" />
-                    Clear
                   </Button>
                 </div>
               </div>
             </CardContent>
           </Card>
 
-          {/* Recognition History */}
+          {/* History */}
           <Card>
-            <CardHeader>
-              <CardTitle className="text-lg">Recognition History</CardTitle>
+            <CardHeader className="pb-2">
+              <CardTitle className="text-lg">Letter History</CardTitle>
             </CardHeader>
             <CardContent>
-              <div className="space-y-3 max-h-80 overflow-y-auto">
-                {gestureHistory.map((entry, index) => (
-                  <motion.div
+              <div className="space-y-2 max-h-48 overflow-y-auto">
+                {gestureHistory.map((entry) => (
+                  <div
                     key={entry.id}
-                    initial={{ opacity: 0, x: 20 }}
-                    animate={{ opacity: 1, x: 0 }}
-                    transition={{ delay: index * 0.1 }}
-                    className="flex items-center justify-between p-3 bg-gray-50 rounded-lg"
+                    className="flex items-center justify-between p-2 bg-gray-50 rounded-lg"
                   >
-                    <div>
-                      <p className="font-medium text-sm">{entry.gesture}</p>
-                      <p className="text-xs text-gray-500">{entry.timestamp}</p>
+                    <div className="flex items-center space-x-3">
+                      <div className="w-8 h-8 bg-blue-100 rounded flex items-center justify-center">
+                        <span className="font-bold text-blue-600">
+                          {entry.gesture}
+                        </span>
+                      </div>
+                      <span className="text-xs text-gray-500">
+                        {entry.timestamp}
+                      </span>
                     </div>
                     <Badge
                       variant={
-                        entry.confidence > 90
+                        entry.confidence > 80
                           ? "success"
-                          : entry.confidence > 80
+                          : entry.confidence > 60
                             ? "warning"
                             : "destructive"
                       }
@@ -640,11 +807,11 @@ const LiveRecognition = () => {
                     >
                       {entry.confidence}%
                     </Badge>
-                  </motion.div>
+                  </div>
                 ))}
                 {gestureHistory.length === 0 && (
-                  <p className="text-center text-gray-500 py-8">
-                    No gestures recognized yet
+                  <p className="text-center text-gray-500 py-4 text-sm">
+                    No letters recognized yet
                   </p>
                 )}
               </div>

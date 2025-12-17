@@ -4,15 +4,16 @@
  */
 
 // API Base URL - change this for production
-const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000/api';
-const WS_BASE_URL = import.meta.env.VITE_WS_URL || 'ws://localhost:8000/api';
+const API_BASE_URL =
+  import.meta.env.VITE_API_URL || "http://localhost:8000/api";
+const WS_BASE_URL = import.meta.env.VITE_WS_URL || "ws://localhost:8000/api";
 
 /**
  * Get the stored authentication token
  * @returns {string|null} The access token or null
  */
 const getToken = () => {
-  return localStorage.getItem('gestureToken');
+  return localStorage.getItem("gestureToken");
 };
 
 /**
@@ -20,7 +21,7 @@ const getToken = () => {
  * @returns {string|null} The refresh token or null
  */
 const getRefreshToken = () => {
-  return localStorage.getItem('gestureRefreshToken');
+  return localStorage.getItem("gestureRefreshToken");
 };
 
 /**
@@ -29,9 +30,9 @@ const getRefreshToken = () => {
  * @param {string} refreshToken - The refresh token
  */
 const setTokens = (accessToken, refreshToken) => {
-  localStorage.setItem('gestureToken', accessToken);
+  localStorage.setItem("gestureToken", accessToken);
   if (refreshToken) {
-    localStorage.setItem('gestureRefreshToken', refreshToken);
+    localStorage.setItem("gestureRefreshToken", refreshToken);
   }
 };
 
@@ -39,9 +40,9 @@ const setTokens = (accessToken, refreshToken) => {
  * Clear stored authentication tokens
  */
 const clearTokens = () => {
-  localStorage.removeItem('gestureToken');
-  localStorage.removeItem('gestureRefreshToken');
-  localStorage.removeItem('gestureUser');
+  localStorage.removeItem("gestureToken");
+  localStorage.removeItem("gestureRefreshToken");
+  localStorage.removeItem("gestureUser");
 };
 
 /**
@@ -52,14 +53,14 @@ const clearTokens = () => {
  */
 const buildHeaders = (includeAuth = true, additionalHeaders = {}) => {
   const headers = {
-    'Content-Type': 'application/json',
+    "Content-Type": "application/json",
     ...additionalHeaders,
   };
 
   if (includeAuth) {
     const token = getToken();
     if (token) {
-      headers['Authorization'] = `Bearer ${token}`;
+      headers["Authorization"] = `Bearer ${token}`;
     }
   }
 
@@ -72,8 +73,8 @@ const buildHeaders = (includeAuth = true, additionalHeaders = {}) => {
  * @returns {Promise<any>} Parsed response data
  */
 const handleResponse = async (response) => {
-  const contentType = response.headers.get('content-type');
-  const isJson = contentType && contentType.includes('application/json');
+  const contentType = response.headers.get("content-type");
+  const isJson = contentType && contentType.includes("application/json");
   const data = isJson ? await response.json() : await response.text();
 
   if (!response.ok) {
@@ -82,15 +83,16 @@ const handleResponse = async (response) => {
       const refreshed = await attemptTokenRefresh();
       if (!refreshed) {
         clearTokens();
-        window.location.href = '/login';
+        window.location.href = "/login";
       }
-      throw new Error('Token expired. Please try again.');
+      throw new Error("Token expired. Please try again.");
     }
 
     // Extract error message from response
-    const errorMessage = isJson && data.detail
-      ? data.detail
-      : `HTTP error! status: ${response.status}`;
+    const errorMessage =
+      isJson && data.detail
+        ? data.detail
+        : `HTTP error! status: ${response.status}`;
 
     throw new Error(errorMessage);
   }
@@ -108,8 +110,8 @@ const attemptTokenRefresh = async () => {
 
   try {
     const response = await fetch(`${API_BASE_URL}/auth/refresh`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ refresh_token: refreshToken }),
     });
 
@@ -119,7 +121,7 @@ const attemptTokenRefresh = async () => {
       return true;
     }
   } catch (error) {
-    console.error('Token refresh failed:', error);
+    console.error("Token refresh failed:", error);
   }
 
   return false;
@@ -133,7 +135,7 @@ const attemptTokenRefresh = async () => {
  */
 const apiRequest = async (endpoint, options = {}) => {
   const {
-    method = 'GET',
+    method = "GET",
     body,
     headers = {},
     includeAuth = true,
@@ -147,7 +149,7 @@ const apiRequest = async (endpoint, options = {}) => {
   if (includeAuth && !isFormData) {
     const token = getToken();
     if (token) {
-      requestHeaders['Authorization'] = `Bearer ${token}`;
+      requestHeaders["Authorization"] = `Bearer ${token}`;
     }
   }
 
@@ -160,8 +162,18 @@ const apiRequest = async (endpoint, options = {}) => {
     config.body = isFormData ? body : JSON.stringify(body);
   }
 
-  const response = await fetch(`${API_BASE_URL}${endpoint}`, config);
-  return handleResponse(response);
+  try {
+    const response = await fetch(`${API_BASE_URL}${endpoint}`, config);
+    return handleResponse(response);
+  } catch (error) {
+    // Handle network errors (server not running, no internet, etc.)
+    if (error.name === "TypeError" && error.message === "Failed to fetch") {
+      throw new Error(
+        "Unable to connect to the server. Please make sure the backend is running on http://localhost:8000",
+      );
+    }
+    throw error;
+  }
 };
 
 /**
@@ -181,8 +193,8 @@ const api = {
      * @param {boolean} rememberMe - Extended session
      */
     login: async (email, password, rememberMe = false) => {
-      const data = await apiRequest('/auth/login', {
-        method: 'POST',
+      const data = await apiRequest("/auth/login", {
+        method: "POST",
         body: { email, password, remember_me: rememberMe },
         includeAuth: false,
       });
@@ -190,7 +202,7 @@ const api = {
       if (data.token) {
         setTokens(data.token.access_token, data.token.refresh_token);
         if (data.user) {
-          localStorage.setItem('gestureUser', JSON.stringify(data.user));
+          localStorage.setItem("gestureUser", JSON.stringify(data.user));
         }
       }
 
@@ -202,8 +214,8 @@ const api = {
      * @param {object} userData - User registration data
      */
     signup: async (userData) => {
-      const data = await apiRequest('/auth/signup', {
-        method: 'POST',
+      const data = await apiRequest("/auth/signup", {
+        method: "POST",
         body: userData,
         includeAuth: false,
       });
@@ -211,7 +223,7 @@ const api = {
       if (data.token) {
         setTokens(data.token.access_token, data.token.refresh_token);
         if (data.user) {
-          localStorage.setItem('gestureUser', JSON.stringify(data.user));
+          localStorage.setItem("gestureUser", JSON.stringify(data.user));
         }
       }
 
@@ -223,7 +235,7 @@ const api = {
      */
     logout: async () => {
       try {
-        await apiRequest('/auth/logout', { method: 'POST' });
+        await apiRequest("/auth/logout", { method: "POST" });
       } finally {
         clearTokens();
       }
@@ -232,20 +244,20 @@ const api = {
     /**
      * Get current user info
      */
-    me: () => apiRequest('/auth/me'),
+    me: () => apiRequest("/auth/me"),
 
     /**
      * Verify if current token is valid
      */
-    verifyToken: () => apiRequest('/auth/verify-token', { method: 'POST' }),
+    verifyToken: () => apiRequest("/auth/verify-token", { method: "POST" }),
 
     /**
      * Refresh access token
      */
     refresh: async () => {
       const refreshToken = getRefreshToken();
-      const data = await apiRequest('/auth/refresh', {
-        method: 'POST',
+      const data = await apiRequest("/auth/refresh", {
+        method: "POST",
         body: { refresh_token: refreshToken },
         includeAuth: false,
       });
@@ -263,35 +275,38 @@ const api = {
     /**
      * Get current user profile with stats
      */
-    getProfile: () => apiRequest('/users/me'),
+    getProfile: () => apiRequest("/users/me"),
 
     /**
      * Update current user profile
      * @param {object} updates - Profile updates
      */
-    updateProfile: (updates) => apiRequest('/users/me', {
-      method: 'PUT',
-      body: updates,
-    }),
+    updateProfile: (updates) =>
+      apiRequest("/users/me", {
+        method: "PUT",
+        body: updates,
+      }),
 
     /**
      * Update user preferences
      * @param {object} preferences - Preference updates
      */
-    updatePreferences: (preferences) => apiRequest('/users/me/preferences', {
-      method: 'PUT',
-      body: preferences,
-    }),
+    updatePreferences: (preferences) =>
+      apiRequest("/users/me/preferences", {
+        method: "PUT",
+        body: preferences,
+      }),
 
     /**
      * Change user password
      * @param {string} currentPassword - Current password
      * @param {string} newPassword - New password
      */
-    changePassword: (currentPassword, newPassword) => apiRequest('/users/me/password', {
-      method: 'PUT',
-      body: { current_password: currentPassword, new_password: newPassword },
-    }),
+    changePassword: (currentPassword, newPassword) =>
+      apiRequest("/users/me/password", {
+        method: "PUT",
+        body: { current_password: currentPassword, new_password: newPassword },
+      }),
 
     /**
      * Get all users (admin only)
@@ -325,17 +340,17 @@ const api = {
      * @param {string} search - Search query
      * @param {string} category - Category filter
      */
-    getLibrary: (search = '', category = '') => {
+    getLibrary: (search = "", category = "") => {
       const params = new URLSearchParams();
-      if (search) params.append('search', search);
-      if (category && category !== 'All') params.append('category', category);
+      if (search) params.append("search", search);
+      if (category && category !== "All") params.append("category", category);
       return apiRequest(`/gestures/library?${params.toString()}`);
     },
 
     /**
      * Get all categories
      */
-    getCategories: () => apiRequest('/gestures/categories'),
+    getCategories: () => apiRequest("/gestures/categories"),
 
     /**
      * Get gesture by ID
@@ -346,43 +361,47 @@ const api = {
     /**
      * Get gesture statistics
      */
-    getStats: () => apiRequest('/gestures/stats'),
+    getStats: () => apiRequest("/gestures/stats"),
 
     /**
      * Create new gesture (admin only)
      * @param {object} gestureData - Gesture data
      */
-    create: (gestureData) => apiRequest('/gestures', {
-      method: 'POST',
-      body: gestureData,
-    }),
+    create: (gestureData) =>
+      apiRequest("/gestures", {
+        method: "POST",
+        body: gestureData,
+      }),
 
     /**
      * Update gesture (admin only)
      * @param {number} gestureId - Gesture ID
      * @param {object} updates - Gesture updates
      */
-    update: (gestureId, updates) => apiRequest(`/gestures/${gestureId}`, {
-      method: 'PUT',
-      body: updates,
-    }),
+    update: (gestureId, updates) =>
+      apiRequest(`/gestures/${gestureId}`, {
+        method: "PUT",
+        body: updates,
+      }),
 
     /**
      * Delete gesture (admin only)
      * @param {number} gestureId - Gesture ID
      */
-    delete: (gestureId) => apiRequest(`/gestures/${gestureId}`, {
-      method: 'DELETE',
-    }),
+    delete: (gestureId) =>
+      apiRequest(`/gestures/${gestureId}`, {
+        method: "DELETE",
+      }),
 
     /**
      * Search gestures
      * @param {object} searchParams - Search parameters
      */
-    search: (searchParams) => apiRequest('/gestures/search', {
-      method: 'POST',
-      body: searchParams,
-    }),
+    search: (searchParams) =>
+      apiRequest("/gestures/search", {
+        method: "POST",
+        body: searchParams,
+      }),
   },
 
   // ==================== RECOGNITION ====================
@@ -391,19 +410,21 @@ const api = {
      * Recognize gesture from a single frame
      * @param {object} frameData - Frame data with base64 image
      */
-    recognize: (frameData) => apiRequest('/recognition/recognize', {
-      method: 'POST',
-      body: frameData,
-    }),
+    recognize: (frameData) =>
+      apiRequest("/recognition/recognize", {
+        method: "POST",
+        body: frameData,
+      }),
 
     /**
      * Recognize gestures from multiple frames
      * @param {object} batchData - Batch recognition data
      */
-    recognizeBatch: (batchData) => apiRequest('/recognition/recognize/batch', {
-      method: 'POST',
-      body: batchData,
-    }),
+    recognizeBatch: (batchData) =>
+      apiRequest("/recognition/recognize/batch", {
+        method: "POST",
+        body: batchData,
+      }),
 
     /**
      * Upload and recognize from image file
@@ -412,13 +433,13 @@ const api = {
      */
     recognizeImage: async (file, includeLandmarks = false) => {
       const formData = new FormData();
-      formData.append('file', file);
+      formData.append("file", file);
 
       const params = new URLSearchParams();
-      params.append('include_landmarks', includeLandmarks);
+      params.append("include_landmarks", includeLandmarks);
 
       return apiRequest(`/recognition/recognize/image?${params.toString()}`, {
-        method: 'POST',
+        method: "POST",
         body: formData,
         isFormData: true,
       });
@@ -427,29 +448,31 @@ const api = {
     /**
      * Get recognition configuration
      */
-    getConfig: () => apiRequest('/recognition/config'),
+    getConfig: () => apiRequest("/recognition/config"),
 
     /**
      * Start a new recognition session
      * @param {string} sessionName - Optional session name
      */
-    startSession: (sessionName = null) => apiRequest('/recognition/session/start', {
-      method: 'POST',
-      body: sessionName ? { session_name: sessionName } : {},
-    }),
+    startSession: (sessionName = null) =>
+      apiRequest("/recognition/session/start", {
+        method: "POST",
+        body: sessionName ? { session_name: sessionName } : {},
+      }),
 
     /**
      * End a recognition session
      * @param {number} sessionId - Session ID
      */
-    endSession: (sessionId) => apiRequest(`/recognition/session/${sessionId}/end`, {
-      method: 'POST',
-    }),
+    endSession: (sessionId) =>
+      apiRequest(`/recognition/session/${sessionId}/end`, {
+        method: "POST",
+      }),
 
     /**
      * Get demo gestures list
      */
-    getDemoGestures: () => apiRequest('/recognition/demo/gestures'),
+    getDemoGestures: () => apiRequest("/recognition/demo/gestures"),
 
     /**
      * Create WebSocket connection for real-time recognition
@@ -481,15 +504,15 @@ const api = {
      */
     getHistory: (limit = 50, filterType = null) => {
       const params = new URLSearchParams();
-      params.append('limit', limit);
-      if (filterType) params.append('filter_type', filterType);
+      params.append("limit", limit);
+      if (filterType) params.append("filter_type", filterType);
       return apiRequest(`/translations/history?${params.toString()}`);
     },
 
     /**
      * Get translation statistics
      */
-    getStats: () => apiRequest('/translations/stats'),
+    getStats: () => apiRequest("/translations/stats"),
 
     /**
      * Get translation by ID
@@ -501,45 +524,50 @@ const api = {
      * Create new translation record
      * @param {object} translationData - Translation data
      */
-    create: (translationData) => apiRequest('/translations', {
-      method: 'POST',
-      body: translationData,
-    }),
+    create: (translationData) =>
+      apiRequest("/translations", {
+        method: "POST",
+        body: translationData,
+      }),
 
     /**
      * Delete a translation
      * @param {number} translationId - Translation ID
      */
-    delete: (translationId) => apiRequest(`/translations/${translationId}`, {
-      method: 'DELETE',
-    }),
+    delete: (translationId) =>
+      apiRequest(`/translations/${translationId}`, {
+        method: "DELETE",
+      }),
 
     /**
      * Delete multiple translations
      * @param {number[]} translationIds - Array of translation IDs
      */
-    deleteMultiple: (translationIds) => apiRequest('/translations', {
-      method: 'DELETE',
-      body: translationIds,
-    }),
+    deleteMultiple: (translationIds) =>
+      apiRequest("/translations", {
+        method: "DELETE",
+        body: translationIds,
+      }),
 
     /**
      * Export translations
      * @param {object} exportOptions - Export options
      */
-    export: (exportOptions) => apiRequest('/translations/export', {
-      method: 'POST',
-      body: exportOptions,
-    }),
+    export: (exportOptions) =>
+      apiRequest("/translations/export", {
+        method: "POST",
+        body: exportOptions,
+      }),
 
     /**
      * Search translations
      * @param {object} searchParams - Search parameters
      */
-    search: (searchParams) => apiRequest('/translations/search', {
-      method: 'POST',
-      body: searchParams,
-    }),
+    search: (searchParams) =>
+      apiRequest("/translations/search", {
+        method: "POST",
+        body: searchParams,
+      }),
 
     // Session management
     sessions: {
@@ -562,26 +590,29 @@ const api = {
        * Create new session
        * @param {string} sessionName - Session name
        */
-      create: (sessionName = null) => apiRequest('/translations/sessions', {
-        method: 'POST',
-        body: { session_name: sessionName },
-      }),
+      create: (sessionName = null) =>
+        apiRequest("/translations/sessions", {
+          method: "POST",
+          body: { session_name: sessionName },
+        }),
 
       /**
        * End a session
        * @param {number} sessionId - Session ID
        */
-      end: (sessionId) => apiRequest(`/translations/sessions/${sessionId}/end`, {
-        method: 'POST',
-      }),
+      end: (sessionId) =>
+        apiRequest(`/translations/sessions/${sessionId}/end`, {
+          method: "POST",
+        }),
 
       /**
        * Delete a session
        * @param {number} sessionId - Session ID
        */
-      delete: (sessionId) => apiRequest(`/translations/sessions/${sessionId}`, {
-        method: 'DELETE',
-      }),
+      delete: (sessionId) =>
+        apiRequest(`/translations/sessions/${sessionId}`, {
+          method: "DELETE",
+        }),
     },
   },
 
@@ -599,12 +630,12 @@ const api = {
     /**
      * Get models formatted for list display
      */
-    getListItems: () => apiRequest('/models/list'),
+    getListItems: () => apiRequest("/models/list"),
 
     /**
      * Get default model
      */
-    getDefault: () => apiRequest('/models/default'),
+    getDefault: () => apiRequest("/models/default"),
 
     /**
      * Get model by ID
@@ -623,29 +654,32 @@ const api = {
      * @param {number} modelId - Model ID
      * @param {boolean} setAsDefault - Set as default
      */
-    deploy: (modelId, setAsDefault = true) => apiRequest(`/models/${modelId}/deploy`, {
-      method: 'POST',
-      body: { model_id: modelId, set_as_default: setAsDefault },
-    }),
+    deploy: (modelId, setAsDefault = true) =>
+      apiRequest(`/models/${modelId}/deploy`, {
+        method: "POST",
+        body: { model_id: modelId, set_as_default: setAsDefault },
+      }),
 
     /**
      * Evaluate a model
      * @param {number} modelId - Model ID
      * @param {object} evalOptions - Evaluation options
      */
-    evaluate: (modelId, evalOptions = {}) => apiRequest(`/models/${modelId}/evaluate`, {
-      method: 'POST',
-      body: { model_id: modelId, ...evalOptions },
-    }),
+    evaluate: (modelId, evalOptions = {}) =>
+      apiRequest(`/models/${modelId}/evaluate`, {
+        method: "POST",
+        body: { model_id: modelId, ...evalOptions },
+      }),
 
     /**
      * Compare multiple models
      * @param {number[]} modelIds - Array of model IDs
      */
-    compare: (modelIds) => apiRequest('/models/compare', {
-      method: 'POST',
-      body: { model_ids: modelIds },
-    }),
+    compare: (modelIds) =>
+      apiRequest("/models/compare", {
+        method: "POST",
+        body: { model_ids: modelIds },
+      }),
 
     /**
      * Upload a new model (admin only)
@@ -654,12 +688,12 @@ const api = {
      */
     upload: async (file, metadata) => {
       const formData = new FormData();
-      formData.append('file', file);
+      formData.append("file", file);
 
       const params = new URLSearchParams(metadata);
 
       return apiRequest(`/models/upload?${params.toString()}`, {
-        method: 'POST',
+        method: "POST",
         body: formData,
         isFormData: true,
       });
@@ -669,9 +703,10 @@ const api = {
      * Delete a model (admin only)
      * @param {number} modelId - Model ID
      */
-    delete: (modelId) => apiRequest(`/models/${modelId}`, {
-      method: 'DELETE',
-    }),
+    delete: (modelId) =>
+      apiRequest(`/models/${modelId}`, {
+        method: "DELETE",
+      }),
   },
 
   // ==================== TRAINING ====================
@@ -707,61 +742,66 @@ const api = {
      * Start a new training job
      * @param {object} config - Training configuration
      */
-    start: (config) => apiRequest('/training/start', {
-      method: 'POST',
-      body: { config },
-    }),
+    start: (config) =>
+      apiRequest("/training/start", {
+        method: "POST",
+        body: { config },
+      }),
 
     /**
      * Stop a training job
      * @param {number} jobId - Job ID
      * @param {boolean} saveCheckpoint - Save checkpoint before stopping
      */
-    stop: (jobId, saveCheckpoint = true) => apiRequest('/training/stop', {
-      method: 'POST',
-      body: { job_id: jobId, save_checkpoint: saveCheckpoint },
-    }),
+    stop: (jobId, saveCheckpoint = true) =>
+      apiRequest("/training/stop", {
+        method: "POST",
+        body: { job_id: jobId, save_checkpoint: saveCheckpoint },
+      }),
 
     /**
      * Pause a training job
      * @param {number} jobId - Job ID
      */
-    pause: (jobId) => apiRequest(`/training/jobs/${jobId}/pause`, {
-      method: 'POST',
-    }),
+    pause: (jobId) =>
+      apiRequest(`/training/jobs/${jobId}/pause`, {
+        method: "POST",
+      }),
 
     /**
      * Resume a training job
      * @param {number} jobId - Job ID
      */
-    resume: (jobId) => apiRequest(`/training/jobs/${jobId}/resume`, {
-      method: 'POST',
-    }),
+    resume: (jobId) =>
+      apiRequest(`/training/jobs/${jobId}/resume`, {
+        method: "POST",
+      }),
 
     /**
      * Delete a training job
      * @param {number} jobId - Job ID
      */
-    deleteJob: (jobId) => apiRequest(`/training/jobs/${jobId}`, {
-      method: 'DELETE',
-    }),
+    deleteJob: (jobId) =>
+      apiRequest(`/training/jobs/${jobId}`, {
+        method: "DELETE",
+      }),
 
     /**
      * Get training system status
      */
-    getStatus: () => apiRequest('/training/status'),
+    getStatus: () => apiRequest("/training/status"),
 
     /**
      * Get demo training metrics
      */
-    getDemoMetrics: () => apiRequest('/training/demo/metrics'),
+    getDemoMetrics: () => apiRequest("/training/demo/metrics"),
 
     // Dataset management
     datasets: {
       /**
        * Get available datasets
        */
-      list: () => apiRequest('/training/datasets'),
+      list: () => apiRequest("/training/datasets"),
 
       /**
        * Get dataset by ID
@@ -773,10 +813,11 @@ const api = {
        * Create new dataset
        * @param {object} datasetData - Dataset data
        */
-      create: (datasetData) => apiRequest('/training/datasets', {
-        method: 'POST',
-        body: datasetData,
-      }),
+      create: (datasetData) =>
+        apiRequest("/training/datasets", {
+          method: "POST",
+          body: datasetData,
+        }),
 
       /**
        * Upload samples to dataset
@@ -786,24 +827,28 @@ const api = {
        */
       uploadSamples: async (datasetId, files, gestureLabel) => {
         const formData = new FormData();
-        files.forEach(file => formData.append('files', file));
+        files.forEach((file) => formData.append("files", file));
 
         const params = new URLSearchParams({ gesture_label: gestureLabel });
 
-        return apiRequest(`/training/datasets/${datasetId}/upload?${params.toString()}`, {
-          method: 'POST',
-          body: formData,
-          isFormData: true,
-        });
+        return apiRequest(
+          `/training/datasets/${datasetId}/upload?${params.toString()}`,
+          {
+            method: "POST",
+            body: formData,
+            isFormData: true,
+          },
+        );
       },
 
       /**
        * Delete a dataset
        * @param {number} datasetId - Dataset ID
        */
-      delete: (datasetId) => apiRequest(`/training/datasets/${datasetId}`, {
-        method: 'DELETE',
-      }),
+      delete: (datasetId) =>
+        apiRequest(`/training/datasets/${datasetId}`, {
+          method: "DELETE",
+        }),
     },
   },
 
@@ -812,12 +857,12 @@ const api = {
     /**
      * Get dashboard statistics
      */
-    getDashboard: () => apiRequest('/stats/dashboard'),
+    getDashboard: () => apiRequest("/stats/dashboard"),
 
     /**
      * Get system status
      */
-    getSystemStatus: () => apiRequest('/stats/system'),
+    getSystemStatus: () => apiRequest("/stats/system"),
 
     /**
      * Get recent activity
@@ -829,22 +874,23 @@ const api = {
      * Get analytics summary
      * @param {number} days - Number of days to analyze
      */
-    getAnalytics: (days = 7) => apiRequest(`/stats/analytics/summary?days=${days}`),
+    getAnalytics: (days = 7) =>
+      apiRequest(`/stats/analytics/summary?days=${days}`),
 
     /**
      * Get user-specific analytics
      */
-    getUserAnalytics: () => apiRequest('/stats/analytics/user'),
+    getUserAnalytics: () => apiRequest("/stats/analytics/user"),
 
     /**
      * Get stats overview
      */
-    getOverview: () => apiRequest('/stats/overview'),
+    getOverview: () => apiRequest("/stats/overview"),
 
     /**
      * Health check
      */
-    health: () => apiRequest('/stats/health'),
+    health: () => apiRequest("/stats/health"),
   },
 
   // ==================== UTILITIES ====================

@@ -350,36 +350,26 @@ class ModelService:
     async def _simulate_classification(self) -> dict:
         """
         Simulate gesture classification for demo/testing
+        Returns individual letters A-Z for air writing recognition
 
         Returns:
             dict: Simulated classification results
         """
         import random
 
-        # Common gestures for demo
-        demo_gestures = [
-            "Hello",
-            "Thank You",
-            "Please",
-            "Good Morning",
-            "Help",
-            "Yes",
-            "No",
-            "I Love You",
-        ]
+        # ASL Alphabet letters A-Z for letter recognition
+        letters = list("ABCDEFGHIJKLMNOPQRSTUVWXYZ")
 
-        # Simulate with 70% recognition success
-        if random.random() > 0.3:
-            gesture = random.choice(demo_gestures)
+        # Simulate with 80% recognition success
+        if random.random() > 0.2:
+            letter = random.choice(letters)
             confidence = random.uniform(0.75, 0.98)
 
             return {
                 "recognized": True,
-                "gesture": gesture,
+                "gesture": letter,
                 "confidence": confidence,
-                "translated_text": ASL_GESTURES.get(
-                    gesture.lower().replace(" ", "_"), gesture
-                ),
+                "translated_text": letter,
                 "simulated": True,
             }
         else:

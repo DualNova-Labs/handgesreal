@@ -67,7 +67,7 @@ async def drop_tables() -> None:
         await conn.run_sync(Base.metadata.drop_all)
 
 
-async def get_db() -> AsyncGenerator[AsyncSession, None]:
+async def get_db():
     """
     Dependency to get database session
     Used in FastAPI routes for dependency injection

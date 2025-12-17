@@ -155,14 +155,12 @@ def verify_token(token: str, token_type: str = "access") -> Optional[str]:
 
 async def get_current_user(
     credentials: HTTPAuthorizationCredentials = Depends(security),
-    db: AsyncSession = None,
 ):
     """
     Dependency to get the current authenticated user from JWT token
 
     Args:
         credentials: HTTP Bearer credentials from request header
-        db: Database session (injected)
 
     Returns:
         User: The authenticated user object
@@ -198,11 +196,7 @@ async def get_current_user(
     from app.core.database import get_db_context
     from app.models.user import User
 
-    if db is None:
-        async with get_db_context() as db:
-            result = await db.execute(select(User).where(User.id == int(user_id)))
-            user = result.scalar_one_or_none()
-    else:
+    async with get_db_context() as db:
         result = await db.execute(select(User).where(User.id == int(user_id)))
         user = result.scalar_one_or_none()
 
